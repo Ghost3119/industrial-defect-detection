@@ -32,22 +32,23 @@ def compiler():
 def main():
     cxx, env, msvc = compiler()
     with tempfile.TemporaryDirectory(prefix="conveyor-tests-") as tmp:
-        for esp32, mode, led, confirmed in (
-            *((True, mode, 0, 0) for mode in range(5)),
-            (True, 4, 1, 0), (True, 4, 0, 1),
-            *((False, mode, 0, 0) for mode in range(4)),
+        for esp32, mode, led, confirmed, ceiling in (
+            *((True, mode, 0, 0, 400) for mode in range(5)),
+            (True, 4, 1, 0, 400), (True, 4, 0, 1, 400), (True, 4, 0, 1, 1200),
+            *((False, mode, 0, 0, 400) for mode in range(4)),
         ):
             defines = [f"DRIVE_MODE={mode}", f"BYJ48_LED_SIMULATION={led}", f"BYJ48_HARDWARE_CONFIRMED={confirmed}"]
             if esp32:
                 defines.append("ESP32=1")
-            exe = Path(tmp) / ("controller.exe" if os.name == "nt" else "controller")
+            defines.append(f"BYJ48_SPEED_CEILING={ceiling}")
+            exe = Path(tmp) / (f"controller-{esp32}-{mode}-{led}-{confirmed}-{ceiling}" + (".exe" if os.name == "nt" else ""))
             if msvc:
                 args = [cxx, "/nologo", "/std:c++17", "/EHsc", "/W4", "/utf-8", f"/I{HERE}", *[f"/D{x}" for x in defines], str(HERE / "controller_test.cpp"), f"/Fe:{exe}"]
             else:
                 args = [cxx, "-std=c++17", "-Wall", "-Wextra", f"-I{HERE}", *[f"-D{x}" for x in defines], str(HERE / "controller_test.cpp"), "-o", str(exe)]
             subprocess.run(args, env=env, cwd=tmp, check=True)
             subprocess.run([str(exe)], env=env, check=True)
-    print("11 configuraciones verificadas; sin hardware.")
+    print("12 configuraciones verificadas; sin hardware.")
 
 
 if __name__ == "__main__":

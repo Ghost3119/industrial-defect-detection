@@ -72,6 +72,7 @@ void protocolTests() {
 
 #if DRIVE_MODE == DRIVE_28BYJ48 && !BYJ48_LED_SIMULATION && !BYJ48_HARDWARE_CONFIRMED
   unsigned long before = lastCommand;
+  send("TURN\n", "ERR HARDWARE UNCONFIRMED"); checkStoppedOutput();
   advance(100); send("RUN\n", "ERR HARDWARE UNCONFIRMED");
   CHECK(lastCommand == before); advance(5000); checkStoppedOutput();
 #else
@@ -126,6 +127,33 @@ void protocolTests() {
 
 #if DRIVE_MODE == DRIVE_28BYJ48 && (BYJ48_LED_SIMULATION || BYJ48_HARDWARE_CONFIRMED)
 int phaseMask() { int mask = 0; for (int pin : BYJ48_PINS) mask = (mask << 1) | pins[pin]; return mask; }
+void turnTests() {
+  const int pairs[] = {12, 6, 3, 9};
+  for (bool backwards : {false, true}) {
+    boot();
+    if (backwards) send("DIR R\n", "OK DIR");
+    send("TURN\n", "OK TURN"); CHECK(phaseMask() == pairs[0]);
+    send("TURN\n", "ERR BUSY");
+    int count = 0, previous = phaseMask();
+    for (int ms = 0; ms < 30000 && running; ++ms) {
+      if (ms % 400 == 0) send("PING\n", "OK PING");
+      advance(1);
+      int value = phaseMask();
+      if (running && value != previous) {
+        ++count;
+        CHECK(value == pairs[(count * (backwards ? 3 : 1)) % 4]);
+        previous = value;
+      }
+    }
+    CHECK(count == 2048); CHECK(Serial.output.back() == "DONE TURN"); checkStoppedOutput();
+    send("RUN\n", "OK RUN"); advance(300); CHECK(!byj48Turning && running);
+    send("TURN\n", "ERR BUSY"); send("STOP\n", "OK STOP");
+    send("TURN\n", "OK TURN"); advance(50); send("STOP\n", "OK STOP");
+    advance(3000); CHECK(Serial.output.back() == "OK STOP"); checkStoppedOutput();
+    send("TURN\n", "OK TURN"); advance(2000); checkStoppedOutput();
+    CHECK(Serial.output.back() == "OK TURN");
+  }
+}
 void phaseTests() {
   boot(); send("SPEED 1\n", "OK SPEED"); send("RUN\n", "OK RUN");
   advance(250); CHECK(std::fabs(byj48CurrentSps - 40) < 0.01);
@@ -157,10 +185,16 @@ void phaseTests() {
   clockUs += 2500; updateByj48(); CHECK(phaseMask() == 12);
   send("STOP\n", "OK STOP"); checkStoppedOutput();
 
-  boot(); send("RUN\n", "OK RUN"); advance(2000, true);
-  CHECK(std::fabs(byj48CurrentSps - 400) < 0.01);
+  boot(); send("RUN\n", "OK RUN"); advance(static_cast<unsigned long>(1000 * BYJ48_MAX_SPS / BYJ48_ACCEL_SPS2) + 100, true);
+  CHECK(std::fabs(byj48CurrentSps - BYJ48_MAX_SPS) < 0.01);
+  const uint32_t period = static_cast<uint32_t>(1000000.0f / BYJ48_MAX_SPS);
+  const int atLimit = byj48Phase;
+  byj48LastStepUs = micros();
+  clockUs += period - 1; updateByj48(); CHECK(byj48Phase == atLimit);
+  ++clockUs; updateByj48(); CHECK(byj48Phase == (atLimit + 1) % 8);
+  loop(); // Procesa el tiempo de la última fase antes de cambiar la consigna.
   send("SPEED 1\n", "OK SPEED"); advance(500, true);
-  CHECK(std::fabs(byj48CurrentSps - 300) < 0.01); // desacelera 200 SPS/s
+  CHECK(std::fabs(byj48CurrentSps - (BYJ48_MAX_SPS - 100)) < 0.1); // desacelera 200 SPS/s
   send("STOP\n", "OK STOP"); checkStoppedOutput(); // STOP no espera la rampa
   send("SPEED 1\n", "OK SPEED"); send("RUN\n", "OK RUN"); advance(500);
   CHECK(std::fabs(byj48CurrentSps - 40) < 0.01);
@@ -180,6 +214,7 @@ int main() {
   protocolTests();
 #if DRIVE_MODE == DRIVE_28BYJ48 && (BYJ48_LED_SIMULATION || BYJ48_HARDWARE_CONFIRMED)
   phaseTests();
+  turnTests();
 #endif
   std::cout << "PASS mode=" << DRIVE_MODE << " LED=" << BYJ48_LED_SIMULATION
             << " confirmed=" << BYJ48_HARDWARE_CONFIRMED << "\n";

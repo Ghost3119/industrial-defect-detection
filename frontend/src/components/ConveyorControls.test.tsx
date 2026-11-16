@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { ConveyorControls } from "./ConveyorControls";
 import { api } from "../services/api";
+import { useResource } from "../hooks/useResource";
 import type { CameraController } from "../hooks/useCamera";
 
 function camera(useConveyor: boolean) {
@@ -10,11 +11,16 @@ function camera(useConveyor: boolean) {
     data: { running: false }, busy: "", setOptions: vi.fn() } as unknown as CameraController;
 }
 
+function Panel({ controller }: { controller: CameraController }) {
+  const status = useResource(api.conveyor, 0);
+  return <ConveyorControls camera={controller} status={status} />;
+}
+
 test("loading the panel lists USB ports without connecting or enabling movement", async () => {
   vi.spyOn(api, "conveyor").mockResolvedValue({ connected: false, running: false, port: null, hardware_confirmed: false });
   const connect = vi.spyOn(api, "connectConveyor");
   const ports = vi.spyOn(api, "conveyorPorts").mockResolvedValue({ ports: [{ port: "COM5", description: "ESP32" }] });
-  render(<ConveyorControls camera={camera(false)} />);
+  render(<Panel controller={camera(false)} />);
   await userEvent.click(screen.getByText("ESP32 y banda", { exact: false }).closest("summary")!);
   await waitFor(() => expect(screen.getByRole("checkbox", { name: /Mover la banda/ })).toBeDisabled());
   expect(connect).not.toHaveBeenCalled();
@@ -26,7 +32,7 @@ test("a previously linked conveyor can be unchecked after disconnection", async 
   vi.spyOn(api, "conveyor").mockResolvedValue({ connected: false, running: false, port: null, hardware_confirmed: true });
   vi.spyOn(api, "conveyorPorts").mockResolvedValue({ ports: [] });
   const controller = camera(true);
-  render(<ConveyorControls camera={controller} />);
+  render(<Panel controller={controller} />);
   await userEvent.click(screen.getByText("ESP32 y banda", { exact: false }).closest("summary")!);
   const checkbox = screen.getByRole("checkbox", { name: /Mover la banda/ });
   expect(checkbox).toBeEnabled();

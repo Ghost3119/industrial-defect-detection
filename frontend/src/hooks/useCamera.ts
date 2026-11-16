@@ -3,9 +3,18 @@ import { api, ApiError, errorMessage } from "../services/api";
 import { useResource } from "./useResource";
 import type { CameraOptions, Detection } from "../types";
 
+const speedKey = "acero.conveyor.speed";
+function savedConveyorSpeed() {
+  try {
+    const speed = Number(localStorage.getItem(speedKey));
+    if (Number.isInteger(speed) && speed >= 1 && speed <= 100) return speed;
+  } catch { /* El navegador puede bloquear almacenamiento local. */ }
+  return 25;
+}
+
 export function useCamera(onCapture: (result: Detection) => void) {
   const resource = useResource(api.camera, 1000);
-  const [options, setOptions] = useState<CameraOptions>({
+  const [options, setOptions] = useState<CameraOptions>(() => ({
     source: "0",
     backend: "auto",
     width: 640,
@@ -15,8 +24,8 @@ export function useCamera(onCapture: (result: Detection) => void) {
     device: "auto",
     auto_interval_s: 2,
     use_conveyor: false,
-    conveyor_speed: 25,
-  });
+    conveyor_speed: savedConveyorSpeed(),
+  }));
   const [sources, setSources] = useState([{ value: "0", label: "Cámara 0" }]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -115,9 +124,13 @@ export function useCamera(onCapture: (result: Detection) => void) {
             : "No se encontraron cámaras. Revisa la conexión USB y vuelve a buscar.",
         );
       }),
-    start: () =>
+    start: (useConveyor = options.use_conveyor) =>
       action("start", async () => {
-        await api.start(options);
+        await api.start({ ...options, use_conveyor: useConveyor });
+        setOptions((o) => ({ ...o, use_conveyor: useConveyor }));
+        if (useConveyor && options.conveyor_speed) {
+          try { localStorage.setItem(speedKey, String(options.conveyor_speed)); } catch { /* Opcional. */ }
+        }
         setMessage(options.auto_interval_s ? "Iniciando inspección automática. Espera el primer fotograma." : "Iniciando vista previa. Espera el primer fotograma.");
       }),
     stop: () =>

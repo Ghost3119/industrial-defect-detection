@@ -80,25 +80,23 @@ intentó terminarlo mediante otra herramienta. Validación: 7 pruebas enfocadas
 del frontend, 2 del lanzador, compilación, rechazo de la API antigua y
 reutilización correcta de la API actualizada.
 
-## Movimiento sincronizado: pendiente de confirmar hardware
+## Movimiento continuo durante la inspección
 
-El modelo 28BYJ-48 está confirmado. **Todavía falta confirmar el voltaje del
-ejemplar, ULN2003, fuente de 5 V y seguridad del mecanismo al liberar bobinas.**
-Las pruebas de esta fase no abren el puerto físico ni ejecutan movimiento.
-El control de movimiento de la app está bloqueado por defecto, además del bloqueo
-del firmware. No anular esos bloqueos para probar el motor pendiente de confirmar.
-
-Después de completar esa confirmación y disponer de firmware que autorice el
-hardware real, la configuración explícita del servidor es
-`ACERO_CONVEYOR_HARDWARE_CONFIRMED=1`. Ese ajuste no se activa en esta sesión.
+Para el banco confirmado (28BYJ-48 de 5 V, ULN2003 y fuente Steren de 5 V / 1,5 A),
+iniciar o reutilizar el servidor con `.\iniciar.ps1 -Puerto 8001 -BandaConfirmada`.
+Este ajuste permite que el operador vincule la banda; ni el servidor ni la conexión
+USB la ponen en marcha al arrancar. En otros montajes el bloqueo sigue activo por defecto.
 Abrir la app mediante **localhost** en la PC conectada a la placa; el servidor
 rechaza iniciar movimiento desde clientes remotos.
 
-Con hardware ya autorizado, conectar el ESP32, seleccionar una velocidad 1–100 %,
+Con la cámara detenida, conectar el ESP32, seleccionar una velocidad 1–100 %
+(o **Usar velocidad máxima (100 %)**),
 marcar **Mover la banda durante la inspección del servidor** y después iniciar
 la cámara. La app espera el primer resultado válido antes de enviar SPEED y RUN.
 No modifica DIR ni implementa rechazo mecánico automático por defecto encontrado.
-El porcentaje conserva el significado del DRIVE_MODE configurado en el firmware.
+El navegador recuerda la velocidad de la última inspección vinculada que inició
+desde esa computadora. En el [perfil rápido del firmware](../firmware/README.md),
+100 % corresponde a una consigna de 1.200 medios pasos/s; no es una medición del eje.
 
 - Un único hilo serial mantiene PING cada 500 ms, separado del hilo OpenCV/YOLO.
   No se manda RUN repetidamente ni hay reconexión o rearranque automático.
@@ -155,5 +153,10 @@ generales del frontend y 2 pruebas enfocadas del panel serial aprobadas. Los
 14 casos de navegador existentes pasaron; tras corregir el selector de la prueba,
 pasaron también los dos nuevos casos automáticos en escritorio y móvil. Se
 comprobaron visualmente las capturas de escritorio/móvil y se compiló el frontend de producción.
-Los logs están en `outputs/automatic-*.log`. No se ejecutó inferencia nueva con
-motor físico; la enumeración de COM5 fue de sólo lectura.
+Los logs de la validación inicial sin motor están en `outputs/automatic-*.log`.
+
+En la prueba posterior del banco con el firmware rápido, COM5 confirmó marcha y
+paro. Durante 13 s de marcha ordenada al 100 %, la cámara procesó 378 fotogramas
+y registró 7 inspecciones a intervalos de 2 s. Se comprobó en disco el último par
+de JPEG (original y anotado) en `outputs/captures/`. La confirmación serial indica
+que se aceptó la orden; el montaje no tiene sensor de velocidad en el eje.

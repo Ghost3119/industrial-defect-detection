@@ -15,6 +15,7 @@
 //
 // Protocolo (una línea por comando, termina en \n; aceptados: "OK ...", rechazados: "ERR ..."):
 //   RUN       -> arranca la banda (con rampa de aceleración)
+//   TURN      -> 28BYJ48: una vuelta nominal con dos fases activas; al terminar, DONE TURN
 //   STOP      -> detiene la banda de inmediato
 //   PING      -> latido (heartbeat)
 //   SPEED n   -> velocidad 1-100 % (28BYJ48: transición con rampa)
@@ -101,7 +102,10 @@ const unsigned long STEP_MIN_HZ = 40;   // tone() en AVR no baja de ~31 Hz
 
 // ---- DRIVE_28BYJ48: medios pasos por segundo, NO pulsos STEP_DIR ni RPM.
 constexpr float BYJ48_MIN_SPS = 40.0f;      // SPEED 1 (ajustar con carga real)
-constexpr float BYJ48_MAX_SPS = 400.0f;     // SPEED 100; punto inicial conservador
+#ifndef BYJ48_SPEED_CEILING
+#define BYJ48_SPEED_CEILING 400
+#endif
+constexpr float BYJ48_MAX_SPS = BYJ48_SPEED_CEILING; // techo de SPEED 100 para este montaje
 constexpr float BYJ48_ACCEL_SPS2 = 200.0f;  // aceleración y desaceleración de SPEED
 static_assert(BYJ48_MIN_SPS > 0 && BYJ48_MAX_SPS >= BYJ48_MIN_SPS,
               "Rango de medios pasos invalido");
@@ -135,6 +139,7 @@ const unsigned int MAX_COMMAND_LENGTH = 16;
 bool discardLine = false;              // descarta TODO el marco corrupto hasta LF
 
 #if DRIVE_MODE == DRIVE_28BYJ48
+void setBelt(bool on);
 // Orden de columnas: IN1 IN2 IN3 IN4. Una o dos bobinas, nunca las cuatro.
 const uint8_t BYJ48_HALF_STEPS[8][4] = {
   {1,0,0,0}, {1,1,0,0}, {0,1,0,0}, {0,1,1,0},
@@ -144,6 +149,9 @@ float byj48CurrentSps = 0;
 uint32_t byj48LastStepUs = 0;
 uint8_t byj48Phase = 0;
 bool byj48PhaseValid = false;
+constexpr uint16_t BYJ48_FULL_STEPS_PER_TURN = 2048;  // 32 pasos × reductora nominal 64:1
+uint16_t byj48TurnStepsLeft = 0;
+bool byj48Turning = false;
 
 bool byj48OutputsAllowed() {
   return BYJ48_LED_SIMULATION || BYJ48_HARDWARE_CONFIRMED;
@@ -152,20 +160,37 @@ bool byj48OutputsAllowed() {
 void releaseByj48() {
   for (int i = 0; i < 4; ++i) digitalWrite(BYJ48_PINS[i], LOW);
   byj48CurrentSps = 0;
+  byj48Turning = false;
+  byj48TurnStepsLeft = 0;
   // Conserva el índice al reanudar; no implica posición mecánica conocida.
+}
+
+void writeByj48Phase() {
+  // Apaga primero las fases salientes para no solapar tres bobinas.
+  for (int i = 0; i < 4; ++i)
+    if (!BYJ48_HALF_STEPS[byj48Phase][i]) digitalWrite(BYJ48_PINS[i], LOW);
+  for (int i = 0; i < 4; ++i)
+    if (BYJ48_HALF_STEPS[byj48Phase][i]) digitalWrite(BYJ48_PINS[i], HIGH);
 }
 
 // A lo sumo UNA transición por loop; si se retrasa, no recupera pasos en ráfaga.
 void updateByj48() {
   if (!running || !byj48OutputsAllowed() || byj48CurrentSps <= 0) return;
   uint32_t now = micros();
-  uint32_t interval = (uint32_t)(1000000.0f / byj48CurrentSps);
+  // La rampa y SPEED se expresan siempre en medios pasos/s.
+  uint32_t interval = (uint32_t)((byj48Turning ? 2000000.0f : 1000000.0f) / byj48CurrentSps);
   if ((uint32_t)(now - byj48LastStepUs) < interval) return;
   byj48LastStepUs = now;
-  if (byj48PhaseValid) byj48Phase = (byj48Phase + (reverse ? 7 : 1)) % 8;
+  if (byj48Turning && byj48TurnStepsLeft == 0) {
+    setBelt(false);  // La última fase ya se mantuvo durante su intervalo.
+    Serial.println("DONE TURN");
+    return;
+  }
+  uint8_t stride = byj48Turning ? 2 : 1;
+  if (byj48PhaseValid) byj48Phase = (byj48Phase + (reverse ? 8 - stride : stride)) % 8;
   byj48PhaseValid = true;
-  for (int i = 0; i < 4; ++i)
-    digitalWrite(BYJ48_PINS[i], BYJ48_HALF_STEPS[byj48Phase][i] ? HIGH : LOW);
+  writeByj48Phase();
+  if (byj48Turning) --byj48TurnStepsLeft;
 }
 #endif
 
@@ -236,6 +261,12 @@ void updateRamp() {
 #if DRIVE_MODE == DRIVE_28BYJ48
   float targetSps = BYJ48_MIN_SPS + (BYJ48_MAX_SPS - BYJ48_MIN_SPS)
                     * (targetSpeed - 1) / 99.0f;
+  if (byj48Turning) {
+    // v² = vf² + 2*a*d; quedan dos medios pasos por cada paso completo.
+    float brakingSps = sqrtf(BYJ48_MIN_SPS * BYJ48_MIN_SPS +
+                             4.0f * BYJ48_ACCEL_SPS2 * byj48TurnStepsLeft);
+    targetSps = min(targetSps, brakingSps);
+  }
   float delta = dt * BYJ48_ACCEL_SPS2 / 1000.0f;
   if (byj48CurrentSps < targetSps)
     byj48CurrentSps = min(byj48CurrentSps + delta, targetSps);
@@ -267,6 +298,22 @@ void updateBuzzer() {
 bool handleCommand(String cmd) {
   cmd.trim();
   cmd.toUpperCase();
+#if DRIVE_MODE == DRIVE_28BYJ48
+  if (cmd == "TURN") {
+    if (!byj48OutputsAllowed()) { Serial.println("ERR HARDWARE UNCONFIRMED"); return false; }
+    if (running) { Serial.println("ERR BUSY"); return false; }
+    setBelt(true);
+    byj48Turning = true;
+    byj48TurnStepsLeft = BYJ48_FULL_STEPS_PER_TURN;
+    // Alinea con un par de bobinas antes de contar los desplazamientos.
+    if (!byj48PhaseValid) byj48Phase = 1;
+    else if (byj48Phase % 2 == 0) byj48Phase = (byj48Phase + (reverse ? 7 : 1)) % 8;
+    byj48PhaseValid = true;
+    writeByj48Phase();
+    Serial.println("OK TURN");
+    return true;
+  }
+#endif
   if (cmd == "RUN") {
 #if DRIVE_MODE == DRIVE_28BYJ48
     if (!byj48OutputsAllowed()) {

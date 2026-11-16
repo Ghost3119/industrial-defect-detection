@@ -13,6 +13,7 @@ import { CameraControls } from "../components/CameraControls";
 import { ConveyorControls } from "../components/ConveyorControls";
 import { ErrorNotice, ResultPanel } from "../components/Common";
 import type { CameraController } from "../hooks/useCamera";
+import { useResource } from "../hooks/useResource";
 import type { Detection, Runtime } from "../types";
 import { api, errorMessage } from "../services/api";
 import { num } from "../format";
@@ -32,6 +33,8 @@ export function Inspection({
   onResult,
 }: InspectionProps) {
   const [mode, setMode] = useState<"usb" | "browser">("usb");
+  const conveyor = useResource(api.conveyor, mode === "usb" ? 1000 : 0);
+  const beltAvailable = mode === "usb" && conveyor.data?.connected && conveyor.data.hardware_confirmed;
   const [localRunning, setLocalRunning] = useState(false);
   const [live, setLive] = useState(false);
   const [preview, setPreview] = useState("");
@@ -318,6 +321,12 @@ export function Inspection({
           </div>
           <div className="capture-toolbar">
             <div className="button-row">
+              {!active && beltAvailable && !camera.options.use_conveyor && (
+                <button className="button primary" disabled={!!camera.busy || !modelReady || !camera.sources.length}
+                  onClick={() => void camera.start(true)}>
+                  <Play size={16} /> Iniciar cámara y banda
+                </button>
+              )}
               {!active ? (
                 <button
                   className="button secondary"
@@ -332,7 +341,7 @@ export function Inspection({
                   }
                 >
                   <Play size={16} />
-                  {opening ? "Abriendo cámara…" : "Iniciar cámara"}
+                  {opening ? "Abriendo cámara…" : mode === "usb" && camera.options.use_conveyor ? "Iniciar cámara y banda" : beltAvailable ? "Iniciar solo cámara" : "Iniciar cámara"}
                 </button>
               ) : (
                 <button
@@ -343,7 +352,7 @@ export function Inspection({
                   }
                 >
                   <Square size={15} />
-                  Detener
+                  {mode === "usb" && camera.data?.use_conveyor ? "Detener cámara y banda" : "Detener"}
                 </button>
               )}
               {!camera.options.auto_interval_s && <button
@@ -359,6 +368,7 @@ export function Inspection({
                   : "Capturar e inspeccionar"}
               </button>}
               {!!camera.options.auto_interval_s && active && <span role="status">Registro automático · cada {camera.options.auto_interval_s} s</span>}
+              {active && beltAvailable && <span role="status">{conveyor.data?.running ? "Banda en marcha" : camera.data?.use_conveyor ? "Banda detenida" : "Solo cámara · banda detenida"}</span>}
             </div>
             <button
               className="button ghost"
@@ -430,7 +440,7 @@ export function Inspection({
         </summary>
         <CameraControls camera={camera} runtime={runtime} compact />
       </details>
-      {mode === "usb" && <ConveyorControls camera={camera} />}
+      {mode === "usb" && <ConveyorControls camera={camera} status={conveyor} />}
     </>
   );
 }

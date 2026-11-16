@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, errorMessage } from "../services/api";
-import { useResource } from "../hooks/useResource";
+import type { useResource } from "../hooks/useResource";
+import type { ConveyorState } from "../types";
 import type { CameraController } from "../hooks/useCamera";
 import { ErrorNotice } from "./Common";
 
-export function ConveyorControls({ camera }: { camera: CameraController }) {
-  const status = useResource(api.conveyor, 1000);
+export function ConveyorControls({ camera, status }: { camera: CameraController; status: ReturnType<typeof useResource<ConveyorState>> }) {
   const [ports, setPorts] = useState<{ port: string; description: string }[]>([]);
   const [port, setPort] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,6 +48,9 @@ export function ConveyorControls({ camera }: { camera: CameraController }) {
       </label>
     </div>
     <div className="button-row">
+      {connected && status.data?.hardware_confirmed && !locked &&
+        <button className="button secondary" type="button"
+          onClick={() => camera.setOptions((o) => ({ ...o, conveyor_speed: 100 }))}>Usar velocidad máxima (100 %)</button>}
       <button className="button secondary" disabled={connected || busy} onClick={() => void action(async () => {
         const result = await api.conveyorPorts(); setPorts(result.ports); setPort(result.ports[0]?.port || "");
       })}>Buscar ESP32</button>
@@ -66,6 +69,7 @@ export function ConveyorControls({ camera }: { camera: CameraController }) {
         }} />
       Mover la banda durante la inspección del servidor
     </label>
+    {connected && status.data?.hardware_confirmed && !locked && <p className="microcopy">Elige la velocidad y marca la casilla antes de iniciar la cámara. La banda acelera al recibir la primera imagen y sigue girando entre inspecciones.</p>}
     {!status.data?.hardware_confirmed && <p className="microcopy">Movimiento deshabilitado hasta confirmar controlador ULN2003, motor de 5 V, fuente y mecanismo.</p>}
     {(error || status.error || status.data?.error) && <ErrorNotice message={error || status.error || status.data?.error || ""} />}
   </details>;

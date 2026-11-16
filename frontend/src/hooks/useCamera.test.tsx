@@ -12,6 +12,24 @@ const state = {
   frames_processed: 10,
   inspections_recorded: 0,
 };
+test("recalls the linked inspection speed after reopening without starting the belt", async () => {
+  const stopped = { ...state, running: false, state: "stopped" };
+  vi.spyOn(api, "camera").mockResolvedValue(stopped);
+  const start = vi.spyOn(api, "start").mockResolvedValue(state);
+  localStorage.removeItem("acero.conveyor.speed");
+  try {
+    const first = renderHook(() => useCamera(vi.fn()));
+    act(() => first.result.current.setOptions((o) => ({ ...o, use_conveyor: true, conveyor_speed: 100 })));
+    await act(() => first.result.current.start());
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ use_conveyor: true, conveyor_speed: 100 }));
+    first.unmount();
+    const second = renderHook(() => useCamera(vi.fn()));
+    await waitFor(() => expect(second.result.current.data?.running).toBe(false));
+    expect(second.result.current.options.conveyor_speed).toBe(100);
+    expect(second.result.current.options.use_conveyor).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally { localStorage.removeItem("acero.conveyor.speed"); }
+});
 test("reattaches an existing camera and polling never records pieces", async () => {
   vi.spyOn(api, "camera").mockResolvedValue(state);
   const capture = vi.spyOn(api, "capture");

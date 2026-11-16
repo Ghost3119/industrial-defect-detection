@@ -3,13 +3,14 @@
 Adaptación incremental de `conveyor_controller.ino`, proporcionado desde
 `Downloads/banda/industrial-defect-detection-master/firmware/conveyor_controller/`.
 Se conservan las funciones y los modos originales (0–3), el puerto 115200 y los
-siete comandos. No hay cambios en YOLO, backend ni frontend. El original de
-Descargas permanece intacto. Esta incorporación no integra todavía el firmware con la aplicación.
+siete comandos. El original de Descargas permanece intacto. Para controlar la banda desde
+la cámara, ver [Inspección automática y ESP32](../docs/inspeccion-automatica-esp32.md).
 
 ## Estado de hardware y bloqueo
 
-**ULN2003, versión de voltaje del motor y fuente pendientes de confirmación.
-No conectar ni probar el motor en esta fase.** El modo predeterminado es
+En el banco de Acero Cifrado se identificaron el ULN2003, el 28BYJ-48 de 5 V y
+la fuente Steren de 5 V / 1,5 A. Para otros montajes verificar el hardware antes
+de autorizar el movimiento. El modo predeterminado es
 `DRIVE_28BYJ48` (4), pero `BYJ48_HARDWARE_CONFIRMED=0` y
 `BYJ48_LED_SIMULATION=0`: `RUN` responde `ERR HARDWARE UNCONFIRMED` y los cuatro
 GPIO permanecen en LOW. Compilar/cargar no ejecuta ninguna secuencia automática.
@@ -82,7 +83,7 @@ se reanuda con la fase adyacente según DIR. Sin energización puede variar la
 posición mecánica: el controlador no conoce posición absoluta ni detecta pérdidas
 de pasos. F/R son convenciones; confirmar posteriormente el sentido de la banda.
 
-`SPEED 1` → 40 y `SPEED 100` → 400 **medios pasos por segundo** (SPS),
+Por defecto, `SPEED 1` → 40 y `SPEED 100` → 400 **medios pasos por segundo** (SPS),
 interpolación lineal `MIN + (MAX-MIN)*(n-1)/99`. No son RPM del eje ni los 5000 Hz
 del modo STEP_DIR. Ajustes del nuevo modo:
 
@@ -91,6 +92,17 @@ del modo STEP_DIR. Ajustes del nuevo modo:
 | `BYJ48_MIN_SPS` | 40 | Objetivo mínimo, pendiente de validar con carga |
 | `BYJ48_MAX_SPS` | 400 | Objetivo máximo inicial conservador, no garantía bajo carga |
 | `BYJ48_ACCEL_SPS2` | 200 | Rampa de subida/bajada, en medios pasos/s² |
+
+El perfil rápido del banco se compila y carga con la app desconectada de COM5:
+
+```powershell
+arduino-cli compile --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-DDRIVE_MODE=4 -DBYJ48_HARDWARE_CONFIRMED=1 -DBYJ48_SPEED_CEILING=1200" --output-dir firmware/build/28byj48-rapido firmware/conveyor_controller
+arduino-cli upload --fqbn esp32:esp32:esp32 --port COM5 --input-dir firmware/build/28byj48-rapido firmware/conveyor_controller
+```
+
+En este perfil, 100 % ordena 1.200 medios pasos/s tras unos 6 s de aceleración.
+La app no mide el eje. Si con carga el eje vibra o pierde pasos, detener,
+reducir el porcentaje y volver a empezar; mantener la fuente a 5 V.
 
 La rampa parte de 0; durante el arranque puede estar por debajo de MIN. Llegar a
 400 SPS toma aproximadamente 2 s, por lo que se debe enviar heartbeat incluso
@@ -108,6 +120,7 @@ Se conserva normalización de mayúsculas y espacios al inicio/final.
 | Comando | Respuesta aceptada | Efecto |
 | --- | --- | --- |
 | `RUN` | `OK RUN` | Arranca sólo bajo habilitación del modo; repetido no reinicia la rampa |
+| `TURN` (sólo 28BYJ-48) | `OK TURN`, después `DONE TURN` | Desde reposo, alinea el rotor y ordena 2048 pasos completos con dos fases activas. Al terminar libera las bobinas. |
 | `STOP` | `OK STOP` | Paro eléctrico inmediato y liberación de bobinas |
 | `PING` | `OK PING` | Heartbeat sin iniciar movimiento |
 | `SPEED 1` … `SPEED 100` | `OK SPEED` | Fija velocidad objetivo; no arranca |
@@ -116,7 +129,13 @@ Se conserva normalización de mayúsculas y espacios al inicio/final.
 | `QUIET` | `OK QUIET` | Silencia buzzer, no afecta el motor |
 
 Errores de número: `ERR SPEED`; desconocidos/marcos corruptos: `ERR`; hardware
-sin confirmar: `ERR HARDWARE UNCONFIRMED`. No se añadieron comandos nuevos.
+sin confirmar: `ERR HARDWARE UNCONFIRMED`. En marcha, `TURN` responde `ERR BUSY`.
+
+Para la prueba de una vuelta, enviar `SPEED 40`, luego `TURN` y mantener
+`PING` cada 500 ms hasta recibir `DONE TURN`. El movimiento acelera y frena
+con rampa. Un `STOP` o el watchdog cancelan la vuelta. La señal de fin confirma
+los pasos eléctricos emitidos. El ángulo real depende de la reductora y de que
+el rotor siga la secuencia. Comprobar una marca en la polea durante todo el giro.
 El buzzer original sigue asignado a GPIO33; puede configurarse `BUZZER_PIN=-1`
 si no existe. ALARM sigue activo tras STOP hasta QUIET, igual que el original.
 
@@ -124,7 +143,7 @@ El watchdog de **2000 ms** sólo se renueva al aceptar un comando completo.
 `ERR`, líneas vacías, `SPEED 10abc`, `DIR` rechazado, fragmentos sin LF y basura
 no lo renuevan. Enviar `PING` cada 500 ms mientras se desee mantener RUN.
 ALARM/QUIET y otros comandos válidos también lo renuevan por compatibilidad.
-Al vencer, se para antes de procesar un PING tardío; sólo un RUN explícito puede
+Al vencer, se para antes de procesar un PING tardío; una nueva orden de marcha puede
 arrancar de nuevo. Las líneas mayores de 16 caracteres o con controles se
 descartan **hasta LF**, incluyendo cualquier sufijo RUN/PING. La recepción tiene
 presupuesto por vuelta para que un flujo continuo no impida atender el watchdog.
@@ -192,8 +211,8 @@ python firmware/tests/run_tests.py
 ```
 
 Requiere compilador C++17: MSVC con herramientas C++, g++ o clang++. Compila el
-**sketch real**, no una traducción en Python, con dobles de Arduino. Ejecuta once
-configuraciones: ESP32 modos 0–4, modo 4 LED, modo 4 confirmado **sólo en memoria**,
+**sketch real**, no una traducción en Python, con dobles de Arduino. Ejecuta doce
+configuraciones: ESP32 modos 0–4, modo 4 LED, modo 4 confirmado a 400 y 1.200 SPS **sólo en memoria**,
 y ramas no ESP32 de los cuatro modos originales. Comprueba arranque sin salida,
 comandos y errores, overflow del parser, heartbeat inválido/válido, STOP durante
 rampas, secuencia de fases F/R, tasas extremas, aceleración/desaceleración, ausencia

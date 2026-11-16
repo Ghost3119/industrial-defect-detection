@@ -11,6 +11,7 @@ param(
     [ValidateRange(1, 65535)][int]$Puerto = 8000,
     [ValidateSet('auto', 'cpu', 'cuda')][string]$Dispositivo = $(if ($env:ACERO_DEVICE) { $env:ACERO_DEVICE } else { 'auto' }),
     [string]$Modelo,
+    [switch]$BandaConfirmada,
     [switch]$CompartirRed,
     [switch]$Verificar
 )
@@ -19,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $previousModel = $env:ACERO_MODEL_PATH
 $previousDevice = $env:ACERO_DEVICE
+$previousConveyor = $env:ACERO_CONVEYOR_HARDWARE_CONFIRMED
 $exitCode = 0
 Push-Location -LiteralPath $projectRoot
 try {
@@ -38,6 +40,7 @@ try {
     if ([IO.Path]::GetExtension($Modelo) -ne '.pt') { throw 'El modelo debe ser un checkpoint .pt de defectos.' }
     $env:ACERO_MODEL_PATH = (Resolve-Path -LiteralPath $Modelo).Path
     $env:ACERO_DEVICE = $Dispositivo
+    if ($BandaConfirmada) { $env:ACERO_CONVEYOR_HARDWARE_CONFIRMED = '1' }
 
     Write-Host "`nAcero Cifrado | Preparando la estacion" -ForegroundColor Cyan
     Write-Host "Modelo: $($env:ACERO_MODEL_PATH)"
@@ -82,6 +85,9 @@ try {
                 $sameApp = $health.status -eq 'ok' -and $currentApi -and $page.Content.Trim() -eq $localHtml.Trim()
             } catch { $sameApp = $false }
             if (-not $sameApp) { throw "El puerto $Puerto esta ocupado por otro proceso o una version anterior. Deten esa instancia o usa -Puerto 8001. No se cerro ningun proceso." }
+            if ($BandaConfirmada -and -not (Invoke-RestMethod "$url/conveyor/status" -TimeoutSec 3).hardware_confirmed) {
+                throw "La instancia del puerto $Puerto tiene la banda deshabilitada. Deten esa instancia y reiniciala con -BandaConfirmada."
+            }
             Write-Host "`nAcero Cifrado ya esta funcionando: $url" -ForegroundColor Green
             if (-not $health.model_loaded) { Write-Warning 'Esa instancia no tiene modelo cargado. Detenla y vuelve a ejecutar este comando.' }
             Write-Host 'Para cambiar modelo, dispositivo o acceso de red, deten primero la instancia existente.'
@@ -101,6 +107,7 @@ catch {
 finally {
     $env:ACERO_MODEL_PATH = $previousModel
     $env:ACERO_DEVICE = $previousDevice
+    $env:ACERO_CONVEYOR_HARDWARE_CONFIRMED = $previousConveyor
     Pop-Location
 }
 exit $exitCode

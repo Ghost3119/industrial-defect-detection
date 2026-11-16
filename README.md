@@ -491,6 +491,9 @@ registrarse un encuadre vacío. No se incorpora sensor ni seguimiento de identid
 Reintentos manuales con el mismo UUID reutilizan el resultado (últimos 64 eventos en memoria).
 La conexión USB al ESP32 conserva su firmware y mantiene latidos en paralelo con YOLO.
 El movimiento queda bloqueado hasta confirmar el hardware y requiere activación explícita.
+Para este banco confirmado, inicia `.\iniciar.ps1 -Puerto 8001 -BandaConfirmada`.
+En **ESP32 y banda**, selecciona **Usar velocidad máxima (100 %)**, marca
+**Mover la banda durante la inspección del servidor** y pulsa **Iniciar cámara**.
 Consulta [inspección automática y ESP32](docs/inspeccion-automatica-esp32.md) para configurar
 el intervalo, conectar el puerto y conocer las condiciones de paro. No se implementa rechazo mecánico.
 
